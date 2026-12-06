@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     merchant     TEXT,
     category     TEXT    NOT NULL DEFAULT 'uncategorized',
     card         TEXT,
-    source       TEXT    NOT NULL CHECK (source IN ('telegram', 'shortcut')),
+    source       TEXT    NOT NULL,
     -- UTC, 'YYYY-MM-DD HH:MM:SS' so string comparison == chronological order
     spent_at     TEXT    NOT NULL,
     created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now'))

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Till admin</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Till admin</h1>
+  <p id="connection">Connecting...</p>
+  <div id="message" role="status" aria-live="polite"></div>
+  <section>
+    <h2>Find and edit expenses</h2>
+    <label>Period <input id="period" type="month"></label>
+    <button id="load">Load</button>
+    <button id="previous" disabled>Previous</button>
+    <button id="next" disabled>Next</button>
+    <p id="page"></p>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Amount</th><th>Description / merchant</th><th>Category</th><th>Account</th><th></th></tr></thead><tbody id="results"></tbody></table></div>
+    <form id="edit" hidden>
+      <h3 id="edit-title"></h3>
+      <div id="edit-fields" class="fields"></div>
+      <button type="submit">Save changes</button>
+      <button type="button" id="cancel-edit">Cancel</button>
+    </form>
+  </section>
+  <section>
+    <h2>Add multiple expenses</h2>
+    <p>Amounts are spending: positive for expenses, negative for refunds. Dates must be ISO 8601. Blank currency uses the configured default; blank account is unassigned.</p>
+    <div class="scroll"><table><thead><tr id="batch-head"></tr></thead><tbody id="batch"></tbody></table></div>
+    <button id="add-row">Add row</button>
+    <button id="review">Validate and review</button>
+    <div id="review-panel" hidden>
+      <h3>Review before saving</h3>
+      <p>Check dates, signs, currencies and accounts carefully. Imports are not deduplicated; saving twice creates duplicates. Income and transfers are not supported here.</p>
+      <div class="scroll"><table><thead><tr><th>Date (UTC)</th><th>Amount</th><th>Currency</th><th>Description</th><th>Merchant</th><th>Category</th><th>Account</th><th>Card</th></tr></thead><tbody id="preview"></tbody></table></div>
+      <button id="save-batch">Confirm and save all</button>
+    </div>
+  </section>
+  <section>
+    <h2>Load CSV into the batch</h2>
+    <p>CSV needs a header row and at most 500 data rows. Mapping replaces the current batch.</p>
+    <label>CSV file <input id="file" type="file" accept=".csv,text/csv"></label>
+    <label>Delimiter <select id="delimiter"><option value=",">Comma</option><option value=";">Semicolon</option><option value="&#9;">Tab</option><option value="|">Pipe</option></select></label>
+    <label>Date format <select id="date-format"><option value="iso">ISO 8601</option><option value="dmy">DD/MM/YYYY</option><option value="mdy">MM/DD/YYYY</option></select></label>
+    <button id="parse-csv">Read CSV</button>
+    <div id="mapping" hidden>
+      <h3>Map columns</h3>
+      <div id="map-fields" class="fields"></div>
+      <label><input id="invert" type="checkbox"> Reverse amount signs (for CSVs where spending is negative)</label>
+      <button id="map-csv">Load mapped rows</button>
+    </div>
+  </section>
+  <datalist id="accounts"></datalist>
+</main>
+</body>
+</html>

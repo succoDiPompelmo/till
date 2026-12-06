@@ -28,6 +28,7 @@ Spreadsheet/CSV ◀──── GET  /api/expenses ─┘         │
 | `src/till/money.py` | Amount parsing (`12,50 €`, `$1,234.56`, …) and formatting |
 | `migrations/` | D1 schema migrations |
 | `scripts/set_webhook.py` | Registers the Telegram webhook and command menu |
+| `scripts/admin_server.py` | Local browser interface for bulk entry, CSV imports, and editing |
 
 ## Prerequisites
 
@@ -68,6 +69,32 @@ Optional settings (`vars` in `wrangler.jsonc`, or secrets):
 | `DEFAULT_CURRENCY` | `EUR` | Used when an amount has no symbol/code |
 | `TIMEZONE` | `Europe/Rome` | Used for `/today`, `/month`, … and CSV dates |
 | `NOTIFY_CHAT_ID` | the only allowed chat | Chat that receives a message for each Shortcut-logged payment |
+
+## Local admin
+
+The local admin is a browser interface for the **deployed** D1 database. It calls the Cloudflare D1 API directly; admin operations do not invoke the Worker. Telegram and Shortcuts continue using the Worker.
+
+Apply the migrations to the remote database:
+
+```powershell
+npx wrangler d1 migrations apply till --remote
+```
+
+For databases created before the source check was removed from the initial schema, reapplying migrations will not update the existing table. They require a separate migration or a database reset.
+
+Create a [Cloudflare API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) with D1 read and write permissions scoped to the appropriate account, using the narrowest available resource scope. Find the account ID in the Cloudflare dashboard and the D1 database ID in the D1 dashboard or `wrangler.jsonc`. Start the server:
+
+```powershell
+uv run python scripts/admin_server.py <account-id> <database-id>
+```
+
+Enter the Cloudflare API token at the prompt, then open the printed `http://127.0.0.1:8765` address. Stop the server with Ctrl+C. The token stays in server memory and is not sent to the browser. The server listens only on loopback; anyone with access to your computer while it is running may be able to use it. The Cloudflare token grants direct database access and can be more powerful than an application token: keep it private and revoke it if compromised.
+
+The local defaults are `Europe/Rome` and `EUR`, matching this repository's Worker configuration. If your deployed Worker uses different `TIMEZONE` or `DEFAULT_CURRENCY` values, pass `--timezone <IANA-timezone> --currency <code>` so dates and blank currencies match. Direct API operations still count toward [D1's free limits](https://developers.cloudflare.com/d1/platform/pricing/) and Cloudflare API limits.
+
+Choose a month to find expenses and edit their amount, date, currency, description, merchant, category, account, or card. Add several rows manually, or load a UTF-8 CSV with a header and map its columns. Comma, semicolon, tab, and pipe delimiters are supported. The CSV can contain up to 500 rows per import; split larger files first. Map at least date and amount. CSV dates can be ISO 8601, `DD/MM/YYYY`, or `MM/DD/YYYY`; choose the format explicitly. Manually entered dates must be ISO 8601 (`YYYY-MM-DD` or a date-time with an optional offset); dates without offsets use the Worker's timezone. Blank currency uses the default currency; blank account is unassigned, and nonblank accounts must already exist. Positive amounts are expenses and negative amounts are refunds. Use the sign reversal option for bank CSVs that use negative spending, and exclude income and transfers.
+
+Validate and inspect the normalized rows before confirming. The entire batch is rejected if any row is invalid. Imports are **not deduplicated**: repeated or overlapping imports create duplicates. If a save times out, check existing expenses before retrying. Editing and importing can change calculated account balances, including when a date crosses an opening balance. Admin edits do not change learned merchant or card rules and do not send Telegram notifications.
 
 ## Telegram usage
 

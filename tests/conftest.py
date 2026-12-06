@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from till.app import App
+from till.admin import AdminApp
 from till.config import Config
 from till.repository import Repository
 
@@ -23,7 +24,7 @@ class SqliteDatabase:
 
     async def all(self, sql, params=()):
         rows = [dict(r) for r in self.conn.execute(sql, params).fetchall()]
-        if sql.lstrip().upper().startswith("INSERT"):
+        if sql.lstrip().upper().startswith(("INSERT", "UPDATE")):
             self.conn.commit()
         return rows
 
@@ -54,6 +55,11 @@ def repo():
 @pytest.fixture
 def app(repo, config):
     return App(repo, config, now=NOW)
+
+
+@pytest.fixture
+def admin(repo, config):
+    return AdminApp(repo, config, now=NOW)
 
 
 @pytest.fixture

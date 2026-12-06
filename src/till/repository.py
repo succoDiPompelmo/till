@@ -41,9 +41,44 @@ class Expense:
 _COLUMNS = "id, amount_cents, currency, description, merchant, category, account, card, source, spent_at"
 
 
+def account_candidate(name: str) -> str:
+    aliases = {"welfare": "Company Welfare", "company-welfare": "Company Welfare"}
+    return aliases.get(name.strip().lower(), name.strip())
+
+
 class Repository:
     def __init__(self, db: Database):
         self.db = db
+
+    async def admin_import(self, items: list[dict[str, Any]]) -> list[Expense]:
+        rows = await self.db.all(
+            "INSERT INTO expenses (amount_cents, currency, description, merchant, category, account, card, source, spent_at)"
+            " SELECT json_extract(value, '$.amount_cents'), json_extract(value, '$.currency'),"
+            " json_extract(value, '$.description'), json_extract(value, '$.merchant'),"
+            " json_extract(value, '$.category'), json_extract(value, '$.account'),"
+            " json_extract(value, '$.card'), 'admin', json_extract(value, '$.spent_at')"
+            f" FROM json_each(?) RETURNING {_COLUMNS}",
+            (json.dumps(items),),
+        )
+        return [Expense.from_row(row) for row in rows]
+
+    async def admin_update(self, expense_id: int, item: dict[str, Any]) -> Expense | None:
+        rows = await self.db.all(
+            "UPDATE expenses SET amount_cents = ?, currency = ?, description = ?, merchant = ?,"
+            " category = ?, account = ?, card = ?, spent_at = ? WHERE id = ?"
+            f" RETURNING {_COLUMNS}",
+            (item["amount_cents"], item["currency"], item["description"], item["merchant"],
+             item["category"], item["account"], item["card"], item["spent_at"], expense_id),
+        )
+        return Expense.from_row(rows[0]) if rows else None
+
+    async def admin_list(self, start: str, end: str, offset: int) -> list[Expense]:
+        rows = await self.db.all(
+            f"SELECT {_COLUMNS} FROM expenses WHERE spent_at >= ? AND spent_at < ?"
+            " ORDER BY spent_at DESC, id DESC LIMIT 101 OFFSET ?",
+            (start, end, offset),
+        )
+        return [Expense.from_row(row) for row in rows]
 
     async def import_pdf(self, items: list[dict[str, Any]]) -> list[Expense]:
         for item in items:
@@ -127,8 +162,7 @@ class Repository:
         return rows[0]["name"] if rows else None
 
     async def resolve_account(self, name: str) -> str | None:
-        aliases = {"welfare": "Company Welfare", "company-welfare": "Company Welfare"}
-        candidate = aliases.get(name.strip().lower(), name.strip())
+        candidate = account_candidate(name)
         rows = await self.db.all("SELECT name FROM accounts WHERE name = ? COLLATE NOCASE", (candidate,))
         return rows[0]["name"] if rows else None
 
