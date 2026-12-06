@@ -1,6 +1,6 @@
 "use strict";
 
-const fields = ["date", "amount", "currency", "description", "merchant", "category", "account", "card"];
+const fields = ["date", "amount", "currency", "description", "merchant", "category", "tags", "account", "card"];
 const $ = id => document.getElementById(id);
 let csvData = null;
 let reviewed = null;
@@ -33,7 +33,7 @@ function button(text, action) {
 }
 function input(field, value = "") {
   const el = document.createElement("input");
-  el.value = value || "";
+  el.value = field === "tags" && Array.isArray(value) ? value.join(", ") : value || "";
   el.setAttribute("aria-label", field);
   if (field === "account") el.setAttribute("list", "accounts");
   return el;
@@ -60,10 +60,13 @@ function addRow(values = {}) {
   invalidateReview();
 }
 function batchRows() {
-  return Array.from($("batch").rows, tr => Object.fromEntries(
-    Array.from(tr.querySelectorAll("input"), el => [el.dataset.field, el.value.trim()])
-  ));
+  return Array.from($("batch").rows, tr => {
+    const row = Object.fromEntries(Array.from(tr.querySelectorAll("input"), el => [el.dataset.field, el.value.trim()]));
+    row.tags = parseTags(row.tags);
+    return row;
+  });
 }
+function parseTags(value) { return value ? value.split(",").map(tag => tag.trim()).filter(Boolean) : []; }
 function cell(tr, value) {
   const td = document.createElement("td");
   td.textContent = value ?? "";
@@ -75,7 +78,7 @@ function money(cents) {
 }
 function expenseFields(e) {
   return {date: e.date, amount: money(e.amount_cents), currency: e.currency, description: e.description,
-          merchant: e.merchant, category: e.category, account: e.account, card: e.card};
+          merchant: e.merchant, category: e.category, tags: e.tags, account: e.account, card: e.card};
 }
 async function load() {
   const period = $("period").value;
@@ -85,7 +88,7 @@ async function load() {
   $("results").replaceChildren();
   for (const e of current) {
     const tr = document.createElement("tr");
-    for (const value of [e.date, `${money(e.amount_cents)} ${e.currency}`, e.description || e.merchant, e.category, e.account]) cell(tr, value);
+    for (const value of [e.date, `${money(e.amount_cents)} ${e.currency}`, e.description || e.merchant, e.category, (e.tags || []).join(", "), e.account]) cell(tr, value);
     const td = document.createElement("td");
     td.append(button("Edit", () => edit(e)));
     tr.append(td);
@@ -121,6 +124,7 @@ $("edit").addEventListener("submit", async event => {
   submit.disabled = true;
   try {
     const data = Object.fromEntries(new FormData($("edit")));
+    data.tags = parseTags(data.tags);
     await request(`/api/admin/expenses/${$("edit").dataset.id}`, "PUT", data);
     $("edit").hidden = true;
     message("Expense updated.");
@@ -140,7 +144,7 @@ $("review").addEventListener("click", async () => {
     $("preview").replaceChildren();
     for (const e of data.expenses) {
       const tr = document.createElement("tr");
-      for (const value of [e.spent_at, money(e.amount_cents), e.currency, e.description, e.merchant, e.category, e.account, e.card]) cell(tr, value);
+      for (const value of [e.spent_at, money(e.amount_cents), e.currency, e.description, e.merchant, e.category, (e.tags || []).join(", "), e.account, e.card]) cell(tr, value);
       $("preview").append(tr);
     }
     $("review-panel").hidden = false;
@@ -192,6 +196,7 @@ $("map-csv").addEventListener("click", () => {
   const mappedRows = [];
   for (const [index, row] of csvData.rows.entries()) {
     const values = Object.fromEntries(fields.map(field => [field, mapping[field] === "" ? "" : row[Number(mapping[field])]]));
+    values.tags = parseTags(values.tags);
     if ($("date-format").value !== "iso") {
       const parts = values.date.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
       if (!parts) return message(`Row ${index + 1}: date does not match the selected format.`);

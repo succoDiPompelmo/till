@@ -92,12 +92,13 @@ def test_shortcut_requires_token(run, app):
 
 
 def test_shortcut_wallet_transaction(run, app, repo):
-    body = {"amount": "12,40 €", "merchant": "Esselunga", "card": "Revolut"}
+    body = {"amount": "12,40 €", "merchant": "Esselunga", "card": "Revolut", "tags": ["Electricity", "House"]}
     result = run(app.handle("POST", "/api/expenses", {}, AUTH, json.dumps(body)))
     assert result.status == 201
     exp = result.body["expense"]
     assert (exp["amount_cents"], exp["currency"], exp["merchant"], exp["source"]) == (1240, "EUR", "Esselunga", "shortcut")
     assert exp["category"] == "uncategorized"
+    assert exp["tags"] == ["Electricity", "House"]
     # notification with category keyboard goes to the notify chat
     [call] = result.telegram_calls
     assert call["chat_id"] == CHAT and "Esselunga" in call["text"] and "reply_markup" in call
@@ -107,6 +108,16 @@ def test_shortcut_wallet_transaction(run, app, repo):
     assert result.body["expense"]["category"] == "groceries"
     assert "Pick an account" in result.telegram_calls[0]["text"]
     assert "reply_markup" in result.telegram_calls[0]
+
+
+def test_shortcut_tags_validation_and_csv_export(run, app):
+    invalid = run(app.handle("POST", "/api/expenses", {}, AUTH, json.dumps({"amount": "5", "tags": "Electricity"})))
+    assert invalid.status == 400
+    valid = run(app.handle("POST", "/api/expenses", {}, AUTH, json.dumps({"amount": "5", "tags": ["Electricity"]})))
+    assert valid.status == 201 and valid.body["expense"]["tags"] == ["Electricity"]
+    exported = run(app.handle("GET", "/api/expenses", {"period": "2026-10", "format": "csv"}, AUTH, ""))
+    assert exported.status == 200 and "tags" in exported.body.splitlines()[0]
+    assert '""Electricity""' in exported.body
 
 
 def test_telegram_account_selection_and_card_learning(run, app, repo):
@@ -270,7 +281,7 @@ def test_shortcut_explicit_date_and_list(run, app):
     )
     csv_result = run(app.handle("GET", "/api/expenses", {"period": "2026-10", "format": "csv"}, AUTH, ""))
     assert csv_result.content_type.startswith("text/csv")
-    assert "2026-10-01T09:30:00+02:00,4.00,USD,food,Edenred,Snack" in csv_result.body
+    assert "2026-10-01T09:30:00+02:00,4.00,USD,food,[],Edenred,Snack" in csv_result.body
 
 
 def test_account_filter_and_invalid_account(run, app):

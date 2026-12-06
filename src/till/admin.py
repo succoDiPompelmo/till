@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from .app import HttpResult
 from .config import Config
 from .money import AmountError, parse_amount
-from .repository import Expense, Repository, account_candidate
+from .repository import Expense, Repository, account_candidate, normalize_tags
 from .timeutil import from_db, get_zone, parse_iso, period_bounds, to_db
 
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
@@ -28,10 +28,12 @@ class AdminApp:
     def validate(self, row, accounts):
         if not isinstance(row, dict):
             raise ValueError("Expected an expense object")
-        allowed = {"amount", "currency", "date", "category", "account", "description", "merchant", "card"}
+        allowed = {"amount", "currency", "date", "category", "account", "description", "merchant", "card", "tags"}
         if set(row) - allowed:
             raise ValueError("Unknown expense field")
         for key, value in row.items():
+            if key == "tags":
+                continue
             if not isinstance(value, str):
                 raise ValueError(f"{key} must be text")
             if len(value) > (32 if key == "category" else 40 if key == "account" else 200):
@@ -71,6 +73,7 @@ class AdminApp:
             account = resolved
         return {
             "amount_cents": cents, "currency": currency, "spent_at": spent_at,
+            "tags": normalize_tags(row.get("tags", [])),
             "category": row.get("category", "").strip().lower() or "uncategorized",
             "account": account or None,
             "description": row.get("description", "").strip() or None,

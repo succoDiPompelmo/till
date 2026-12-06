@@ -12,7 +12,7 @@ from .bot import Bot, Call, expense_logged_calls
 from .config import Config
 from .money import AmountError, parse_amount
 from .pdf_import import PdfImporter
-from .repository import Repository
+from .repository import Repository, normalize_tags
 from .timeutil import from_db, get_zone, parse_iso, period_bounds, to_db
 
 
@@ -99,6 +99,10 @@ class App:
             currency = code.upper()
         spent = parse_iso(str(payload["date"])) if payload.get("date") else None
         category = _clean(payload.get("category"), 32)
+        try:
+            tags = normalize_tags(payload.get("tags", []))
+        except ValueError as exc:
+            return HttpResult(400, {"error": str(exc)})
         account = _clean(payload.get("account"), 40)
         if account and await self.repo.resolve_account(account) is None:
             return HttpResult(400, {"error": f"unknown account: {account}"})
@@ -109,6 +113,7 @@ class App:
             description=_clean(payload.get("name") or payload.get("note")),
             card=_clean(payload.get("card")),
             category=category.lower() if category else None,
+            tags=tags,
             account=account,
             spent_at=to_db(spent or self.now),
             source="shortcut",
@@ -132,13 +137,14 @@ class App:
         if query.get("format") == "csv":
             out = io.StringIO()
             writer = csv.writer(out)
-            writer.writerow(["id", "date", "amount", "currency", "category", "account", "description", "merchant", "card", "source"])
+            writer.writerow(["id", "date", "amount", "currency", "category", "tags", "account", "description", "merchant", "card", "source"])
             for e in expenses:
                 absolute_cents = abs(e.amount_cents)
                 amount = f"{'-' if e.amount_cents < 0 else ''}{absolute_cents // 100}.{absolute_cents % 100:02d}"
                 writer.writerow([
                     e.id, from_db(e.spent_at, self.zone).isoformat(), amount, e.currency,
-                    e.category, e.account or "", e.description or "", e.merchant or "", e.card or "", e.source,
+                    e.category, json.dumps(e.tags, ensure_ascii=False), e.account or "",
+                    e.description or "", e.merchant or "", e.card or "", e.source,
                 ])
             return HttpResult(200, out.getvalue(), content_type="text/csv; charset=utf-8")
         return HttpResult(200, {"expenses": [e.to_dict() for e in expenses]})

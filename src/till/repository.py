@@ -20,6 +20,7 @@ class Expense:
     currency: str
     description: str | None
     merchant: str | None
+    tags: list[str]
     category: str
     account: str | None
     card: str | None
@@ -28,7 +29,9 @@ class Expense:
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "Expense":
-        return cls(**{f: row.get(f) for f in cls.__dataclass_fields__})
+        values = {f: row.get(f) for f in cls.__dataclass_fields__}
+        values["tags"] = json.loads(values["tags"] or "[]")
+        return cls(**values)
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -38,7 +41,26 @@ class Expense:
         return self.description or self.merchant or "—"
 
 
-_COLUMNS = "id, amount_cents, currency, description, merchant, category, account, card, source, spent_at"
+_COLUMNS = "id, amount_cents, currency, description, merchant, tags, category, account, card, source, spent_at"
+
+
+def normalize_tags(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError("Tags must be an array of text")
+    if len(value) > 20:
+        raise ValueError("At most 20 tags are allowed")
+    tags = []
+    seen = set()
+    for tag in value:
+        if not isinstance(tag, str):
+            raise ValueError("Tags must be an array of text")
+        tag = tag.strip()
+        if len(tag) > 40:
+            raise ValueError("Tags must be at most 40 characters")
+        if tag and tag.casefold() not in seen:
+            tags.append(tag)
+            seen.add(tag.casefold())
+    return tags
 
 
 def account_candidate(name: str) -> str:
@@ -52,10 +74,10 @@ class Repository:
 
     async def admin_import(self, items: list[dict[str, Any]]) -> list[Expense]:
         rows = await self.db.all(
-            "INSERT INTO expenses (amount_cents, currency, description, merchant, category, account, card, source, spent_at)"
+            "INSERT INTO expenses (amount_cents, currency, description, merchant, tags, category, account, card, source, spent_at)"
             " SELECT json_extract(value, '$.amount_cents'), json_extract(value, '$.currency'),"
             " json_extract(value, '$.description'), json_extract(value, '$.merchant'),"
-            " json_extract(value, '$.category'), json_extract(value, '$.account'),"
+            " COALESCE(json_extract(value, '$.tags'), '[]'), json_extract(value, '$.category'), json_extract(value, '$.account'),"
             " json_extract(value, '$.card'), 'admin', json_extract(value, '$.spent_at')"
             f" FROM json_each(?) RETURNING {_COLUMNS}",
             (json.dumps(items),),
@@ -64,11 +86,11 @@ class Repository:
 
     async def admin_update(self, expense_id: int, item: dict[str, Any]) -> Expense | None:
         rows = await self.db.all(
-            "UPDATE expenses SET amount_cents = ?, currency = ?, description = ?, merchant = ?,"
+            "UPDATE expenses SET amount_cents = ?, currency = ?, description = ?, merchant = ?, tags = ?,"
             " category = ?, account = ?, card = ?, spent_at = ? WHERE id = ?"
             f" RETURNING {_COLUMNS}",
             (item["amount_cents"], item["currency"], item["description"], item["merchant"],
-             item["category"], item["account"], item["card"], item["spent_at"], expense_id),
+             json.dumps(item["tags"]), item["category"], item["account"], item["card"], item["spent_at"], expense_id),
         )
         return Expense.from_row(rows[0]) if rows else None
 
@@ -103,6 +125,7 @@ class Repository:
         description: str | None = None,
         merchant: str | None = None,
         category: str | None = None,
+        tags: list[str] | None = None,
         account: str | None = None,
         card: str | None = None,
     ) -> Expense:
@@ -111,9 +134,9 @@ class Repository:
         if account is None and card:
             account = await self.account_for_card(card)
         new_id = await self.db.run(
-            "INSERT INTO expenses (amount_cents, currency, description, merchant, category, account, card, source, spent_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (amount_cents, currency, description, merchant, category, account, card, source, spent_at),
+            "INSERT INTO expenses (amount_cents, currency, description, merchant, tags, category, account, card, source, spent_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (amount_cents, currency, description, merchant, json.dumps(tags or []), category, account, card, source, spent_at),
         )
         expense = await self.get(new_id)
         assert expense is not None

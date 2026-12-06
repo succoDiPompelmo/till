@@ -92,7 +92,7 @@ Enter the Cloudflare API token at the prompt, then open the printed `http://127.
 
 The local defaults are `Europe/Rome` and `EUR`, matching this repository's Worker configuration. If your deployed Worker uses different `TIMEZONE` or `DEFAULT_CURRENCY` values, pass `--timezone <IANA-timezone> --currency <code>` so dates and blank currencies match. Direct API operations still count toward [D1's free limits](https://developers.cloudflare.com/d1/platform/pricing/) and Cloudflare API limits.
 
-Choose a month to find expenses and edit their amount, date, currency, description, merchant, category, account, or card. Add several rows manually, or load a UTF-8 CSV with a header and map its columns. Comma, semicolon, tab, and pipe delimiters are supported. The CSV can contain up to 500 rows per import; split larger files first. Map at least date and amount. CSV dates can be ISO 8601, `DD/MM/YYYY`, or `MM/DD/YYYY`; choose the format explicitly. Manually entered dates must be ISO 8601 (`YYYY-MM-DD` or a date-time with an optional offset); dates without offsets use the Worker's timezone. Blank currency uses the default currency; blank account is unassigned, and nonblank accounts must already exist. Positive amounts are expenses and negative amounts are refunds. Use the sign reversal option for bank CSVs that use negative spending, and exclude income and transfers.
+Choose a month to find expenses and edit their amount, date, currency, description, merchant, category, tags, account, or card. Tags are stored and returned as arrays; in the admin interface, enter multiple tags separated by commas (for example `Electricity, Utilities`). Add several rows manually, or load a UTF-8 CSV with a header and map its columns. Comma, semicolon, tab, and pipe delimiters are supported. The CSV can contain up to 500 rows per import; split larger files first. Map at least date and amount. CSV dates can be ISO 8601, `DD/MM/YYYY`, or `MM/DD/YYYY`; choose the format explicitly. Manually entered dates must be ISO 8601 (`YYYY-MM-DD` or a date-time with an optional offset); dates without offsets use the Worker's timezone. Blank currency uses the default currency; blank account is unassigned, and nonblank accounts must already exist. Positive amounts are expenses and negative amounts are refunds. Use the sign reversal option for bank CSVs that use negative spending, and exclude income and transfers.
 
 Validate and inspect the normalized rows before confirming. The entire batch is rejected if any row is invalid. Imports are **not deduplicated**: repeated or overlapping imports create duplicates. If a save times out, check existing expenses before retrying. Editing and importing can change calculated account balances, including when a date crosses an opening balance. Admin edits do not change learned merchant or card rules and do not send Telegram notifications.
 
@@ -166,7 +166,7 @@ Available triggers, input variables, and the Shortcuts interface can differ betw
 curl -H "Authorization: Bearer <SHORTCUT_TOKEN>" "https://till.<your-subdomain>.workers.dev/api/expenses?period=2026-10&format=csv"
 ```
 
-`period` is `today`, `week`, `month` (default), `year` or `YYYY-MM`; omit `format=csv` for JSON.
+`period` is `today`, `week`, `month` (default), `year` or `YYYY-MM`; omit `format=csv` for JSON. Expense JSON includes a `tags` array; CSV exports encode that array as JSON in the tags column. The Shortcut endpoint accepts an optional `tags` array of strings.
 
 ## Development
 

@@ -28,11 +28,13 @@ def test_worker_does_not_expose_admin_routes(run, app):
 
 def test_preview_validation_atomic_import_and_update(run, admin, repo):
     app = admin
-    rows = [ROW, {"date": "2026-10-16T10:30:00+02:00", "amount": "-2", "currency": "USD"}]
+    rows = [{**ROW, "tags": [" Electricity ", "home", "electricity"]},
+            {"date": "2026-10-16T10:30:00+02:00", "amount": "-2", "currency": "USD"}]
     preview = call(run, app, "POST", body={"expenses": rows, "preview": True})
     assert preview.status == 200
     assert preview.body["expenses"][0]["spent_at"] == "2026-10-14 22:00:00"
     assert preview.body["expenses"][0]["account"] == "BBVA"
+    assert preview.body["expenses"][0]["tags"] == ["Electricity", "home"]
     assert run(repo.latest()) == []
     bad = call(run, app, "POST", body={"expenses": [ROW, {**ROW, "date": "wrong"}]})
     assert bad.status == 400 and bad.body["rows"][0]["row"] == 2
@@ -41,12 +43,14 @@ def test_preview_validation_atomic_import_and_update(run, admin, repo):
     assert saved.status == 201 and len(saved.body["expenses"]) == 2
     first = saved.body["expenses"][0]
     assert first["source"] == "admin"
+    assert first["tags"] == ["Electricity", "home"]
     assert saved.body["expenses"][1]["amount_cents"] == -200
     updated = call(run, app, "PUT", f"/api/admin/expenses/{first['id']}",
                    {**ROW, "date": "2026-10-15T12:00:00+02:00", "amount": "15", "account": ""})
     assert updated.status == 200
     expense = run(repo.get(first["id"]))
     assert (expense.amount_cents, expense.account, expense.spent_at) == (1500, None, "2026-10-15 10:00:00")
+    assert expense.tags == []
     assert call(run, app, "PUT", "/api/admin/expenses/99999", ROW).status == 404
 
 
@@ -58,6 +62,10 @@ def test_invalid_rows_and_period(run, admin, repo):
         {**ROW, "account": "unknown"}, {**ROW, "date": ""},
         {**ROW, "date": "2026-03-29T02:30:00"},
         {**ROW, "amount": "99999999999999999999999999999999999999999"},
+        {**ROW, "tags": "Electricity"},
+        {**ROW, "tags": [1]},
+        {**ROW, "tags": ["x" * 41]},
+        {**ROW, "tags": ["tag"] * 21},
     ]:
         assert call(run, app, "POST", body={"expenses": [row]}).status == 400
     assert call(run, app, "POST", body={"expenses": []}).status == 400
@@ -82,6 +90,7 @@ def test_fresh_migrations_accept_new_expense_sources():
         conn.executescript(path.read_text(encoding="utf-8"))
     conn.execute("INSERT INTO expenses (amount_cents, currency, source, spent_at) VALUES (100, 'EUR', 'csv', '2026-01-01 00:00:00')")
     assert conn.execute("SELECT source FROM expenses").fetchone() == ("csv",)
+    assert conn.execute("SELECT tags FROM expenses").fetchone() == ("[]",)
 
 
 def test_local_server_csv_and_origin():
