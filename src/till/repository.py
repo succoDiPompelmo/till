@@ -64,7 +64,7 @@ def normalize_tags(value: Any) -> list[str]:
 
 
 def account_candidate(name: str) -> str:
-    aliases = {"welfare": "Company Welfare", "company-welfare": "Company Welfare"}
+    aliases = {"welfare": "Prima Welfare", "company-welfare": "Prima Welfare"}
     return aliases.get(name.strip().lower(), name.strip())
 
 

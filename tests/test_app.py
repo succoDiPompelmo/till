@@ -182,12 +182,12 @@ def test_account_text_syntax_and_account_report(run, app, repo):
     summary = send(run, app, "/accounts month")[0]["text"]
     assert "BBVA: €10.00" in summary
     assert "Revolut: €5.00" in summary
-    assert "Company Welfare: €3.00" in summary
+    assert "Prima Welfare: €3.00" in summary
 
     monthly = send(run, app, "/month")[0]["text"]
     assert "BBVA total: €10.00" in monthly
     assert "Revolut total: €5.00" in monthly
-    assert "Company Welfare" in send(run, app, "/accounts")[0]["text"]
+    assert "Prima Welfare" in send(run, app, "/accounts")[0]["text"]
 
     assert "Travel Card" in send(run, app, "/addaccount Travel Card")[0]["text"]
     assert "Travel Card" in run(repo.accounts())

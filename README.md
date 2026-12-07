@@ -96,6 +96,40 @@ Choose a month to find expenses and edit their amount, date, currency, descripti
 
 Validate and inspect the normalized rows before confirming. The entire batch is rejected if any row is invalid. Imports are **not deduplicated**: repeated or overlapping imports create duplicates. If a save times out, check existing expenses before retrying. Editing and importing can change calculated account balances, including when a date crosses an opening balance. Admin edits do not change learned merchant or card rules and do not send Telegram notifications.
 
+### One-time Firefly migration
+
+The Firefly migration is separate from the expense CSV importer. It imports withdrawals as expenses, deposits as income, transfers as transfers, and opening balances at their original timestamps. Asset accounts without an opening receive a zero opening at their first transaction. Existing Till expenses are retained, but **all existing Till opening balances, income, and transfers are deleted**, including records later than the export. Notes and bill links are discarded. The original source fields other than notes and bill are retained for provenance; categories and tags on income and transfers are not currently exposed in Till's normal interface or reports.
+
+First, preview the source locally without connecting to Cloudflare:
+
+```powershell
+uv run python scripts/import_firefly.py "<path-to-firefly-export.csv>" --details
+```
+
+Review the account mappings and balances against Firefly. Tags are interpreted as comma-separated; a literal comma in a tag name cannot be distinguished from a separator. By default, account names match existing Till accounts case-insensitively or are created as new accounts. For renamed accounts, optionally supply `--account-map "<path-to-account-map.json>"`, containing a JSON object such as `{"Old Firefly name": "Existing Till name"}`. Two Firefly accounts cannot map to the same Till account; resolve such cases separately. Keep the export and mapping file in a private location outside the repository.
+
+Before using the target preview, back up the remote D1 database to a private, secure location and apply the migrations:
+
+```powershell
+npx wrangler d1 export till --remote --output "<secure-backup-path.sql>"
+npx wrangler d1 migrations apply till --remote
+uv run python scripts/import_firefly.py "<path-to-firefly-export.csv>" --account-id "<account-id>" --database-id "<database-id>" --details
+```
+
+For the combined Firefly, Revolut, Crédit Agricole, Edenred and BBVA migration, provide all statements and the expected balances in cents:
+
+```powershell
+uv run python scripts/import_firefly.py "<firefly.csv>" --revolut "<revolut.csv>" --credit-agricole "<credit.csv>" --edenred "<edenred-1.xlsx>" "<edenred-2.xlsx>" --bbva "<bbva.xlsx>" --expect-balance "Revolut=<cents>" --expect-balance "Credit Agricole=<cents>" --expect-balance "Edenred=<cents>" --expect-balance "BBVA=<cents>"
+```
+
+Add the target options above for a database preview or `--apply` to import. Expected balances use the mapped Till account names. The reconciler checks statement balances, skips cancelled Revolut entries, includes pending ones as expenses, adds fees, treats ATM withdrawals as expenses, and matches transfers between Crédit Agricole and Revolut. Existing matching Revolut expenses retain their IDs and categories. Matching requires the same account, currency and amount, a timestamp within two minutes, and compatible merchant names; ambiguous or unmatched overlapping Till expenses stop the import. Review all overlap counts and account mappings before applying.
+
+The BBVA-to-Scalable transfers create a Scalable account; add its opening balance separately with `/openingbalance`. A transfer has one date in Till, so the two sides can differ from their bank statement dates. Pending Revolut entries have no pending status in Till; after importing, do not import those entries again when they complete. The statement reconciler is designed for the formats and account relationships described above and rejects unsupported formats and ambiguous matches.
+
+The token is prompted without echo and is not saved. Add `--account-map` to both previews if needed. The target preview checks the existing ledger and stops on overlapping expenses unless the combined import finds a unique Revolut match as described above; it also stops if a retained expense's account and currency have no Firefly opening. Resolve those cases manually before importing. Unassigned expenses remain unassigned, and existing accounts absent from the export have no opening after the reset. Review those warnings and any gap between the export and current Till data.
+
+When the backup and preview are satisfactory, run the target command again with `--apply`. The tool prints the mappings and deletion counts and requires typing `REPLACE`. It performs the reset and import in one guarded SQLite statement; if the relevant database rows change after preview, the import fails without applying. A successful migration is recorded once and cannot be repeated. If the request times out, **do not retry blindly**: inspect `firefly_import_run` and the ledger to determine whether it committed. Reconcile imported transaction counts and account balances, including any retained later expenses, before resuming normal use.
+
 ## Telegram usage
 
 | Message | Effect |
@@ -119,7 +153,7 @@ Validate and inspect the normalized rows before confirming. The entire batch is 
 | `/balance` | Show calculated account balances |
 | `/transfers [n]` | Show recent transfers |
 
-The initial accounts are **BBVA**, **Revolut**, **Company Welfare**, and **Edenred**. Add more with `/addaccount`. If a Telegram expense has no account, Till asks you to pick one. Existing expenses without an account appear under **Unassigned**; use `/account <id> <name>` to assign them.
+The initial accounts are **BBVA**, **Revolut**, **Prima Welfare**, and **Edenred**. Add more with `/addaccount`. If a Telegram expense has no account, Till asks you to pick one. Existing expenses without an account appear under **Unassigned**; use `/account <id> <name>` to assign them.
 
 ### PDF import
 
