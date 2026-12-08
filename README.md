@@ -143,6 +143,7 @@ When the backup and preview are satisfactory, run the target command again with 
 | `20 USD souvenir`, `£3 coffee` | Other currencies (totals are kept per currency) |
 | `-15 refund #shopping` | Refunds are negative amounts |
 | `12.50 lunch #food @revolut` | Assigns the expense to an account; omit `@...` to choose from Telegram buttons |
+| `/quick` | Guided transfer, income / top-up, investment interest, or expense |
 | `/today` `/week` `/month` `/year` `/month 2026-09` | Totals by account and category (currencies remain separate) |
 | `/accounts` / `/accounts month` | List accounts / spending by account for a period |
 | `/last [n]` | Latest expenses with their ids |
@@ -158,6 +159,8 @@ When the backup and preview are satisfactory, run the target command again with 
 | `/transfers [n]` | Show recent transfers |
 
 The initial accounts are **BBVA**, **Revolut**, **Prima Welfare**, and **Edenred**. Add more with `/addaccount`. If a Telegram expense has no account, Till asks you to pick one. Existing expenses without an account appear under **Unassigned**; use `/account <id> <name>` to assign them.
+
+Use `/quick` to choose an action and account with buttons, then reply to the bot's prompt with the amount and optional details. For a transfer, choose both accounts. Income and interest increase the chosen account's balance; expenses decrease it, and negative expenses are refunds. Both income and expenses can be recorded for Edenred and Prima Welfare. Interest is recorded as income with an `Interest` note. If a reply is invalid, reply again to the original prompt. The shortcut records the transaction immediately on a valid reply; do not send it twice. Existing deployments can rerun `scripts/set_webhook.py` to add `/quick` to Telegram's command menu; this also resets the webhook and discards pending Telegram updates.
 
 ### PDF import
 

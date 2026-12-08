@@ -13,6 +13,7 @@ import sys
 import urllib.request
 
 COMMANDS = [
+    ("quick", "Guided transfer, income, interest, or expense"),
     ("today", "Today's totals by category"),
     ("week", "This week's totals"),
     ("month", "This month's totals (or /month YYYY-MM)"),

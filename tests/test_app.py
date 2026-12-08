@@ -16,6 +16,91 @@ def send(run, app, text, **kw):
     return result.telegram_calls
 
 
+def quick_callback(run, app, data, chat=CHAT):
+    update = {"callback_query": {
+        "id": "quick-callback", "data": data,
+        "message": {"message_id": 20, "chat": {"id": chat}},
+    }}
+    return run(app.handle("POST", "/telegram", {}, TG, json.dumps(update))).telegram_calls
+
+
+def quick_reply(run, app, prompt, text, chat=CHAT):
+    update = {"message": {
+        "chat": {"id": chat}, "date": int(NOW.timestamp()), "text": text,
+        "reply_to_message": {"from": {"is_bot": True}, "text": prompt["text"]},
+    }}
+    return run(app.handle("POST", "/telegram", {}, TG, json.dumps(update))).telegram_calls
+
+
+def quick_select(run, app, action, *accounts):
+    [_, menu] = quick_callback(run, app, f"quick:{action}")
+    for account in accounts:
+        button = next(b for row in menu["reply_markup"]["inline_keyboard"] for b in row if b["text"] == account)
+        [_, menu] = quick_callback(run, app, button["callback_data"])
+    return menu
+
+
+def test_quick_income_and_expenses_for_welfare_and_edenred(run, app, repo):
+    assert "inline_keyboard" in send(run, app, "/quick")[0]["reply_markup"]
+    for account in ("Edenred", "Prima Welfare"):
+        assert "Opening balance" in send(run, app, f'/openingbalance "{account}" 0 EUR')[0]["text"]
+        prompt = quick_select(run, app, "income", account)
+        assert prompt["reply_markup"]["force_reply"]
+        assert "Income recorded" in quick_reply(run, app, prompt, "100 EUR top-up")[0]["text"]
+        prompt = quick_select(run, app, "expense", account)
+        assert "Logged" in quick_reply(run, app, prompt, "12.50 lunch #food")[0]["text"]
+        assert "Logged" in quick_reply(run, app, prompt, "-2 refund #food")[0]["text"]
+    rows = run(repo.balances("EUR"))
+    assert {row["account"]: row["balance_cents"] for row in rows} == {
+        "Edenred": 8950, "Prima Welfare": 8950,
+    }
+
+
+def test_quick_transfer_and_interest(run, app, repo):
+    for account in ("BBVA", "Revolut"):
+        send(run, app, f'/openingbalance "{account}" 100 EUR')
+    prompt = quick_select(run, app, "transfer", "BBVA", "Revolut")
+    assert "Transfer" in quick_reply(run, app, prompt, "25 EUR")[0]["text"]
+    prompt = quick_select(run, app, "interest", "Revolut")
+    assert "Interest" in quick_reply(run, app, prompt, "2 EUR savings")[0]["text"]
+    rows = run(repo.balances("EUR"))
+    assert {row["account"]: row["balance_cents"] for row in rows} == {"BBVA": 7500, "Revolut": 12700}
+    funds = run(repo.db.all("SELECT description FROM account_funds WHERE kind = 'income'"))
+    assert funds == [{"description": "savings Interest"}]
+    assert len(run(repo.latest_transfers())) == 1
+
+
+def test_quick_invalid_input_stale_accounts_and_authorization(run, app, repo):
+    prompt = quick_select(run, app, "income", "Edenred")
+    assert "positive" in quick_reply(run, app, prompt, "-5")[0]["text"]
+    assert "Not a valid amount" in quick_reply(run, app, prompt, "nonsense")[0]["text"]
+    assert run(repo.db.all("SELECT * FROM account_funds")) == []
+    expense_prompt = quick_select(run, app, "expense", "Edenred")
+    assert "Reply to the shortcut" in quick_reply(run, app, expense_prompt, "5 lunch @bbva")[0]["text"]
+    assert run(repo.latest()) == []
+    assert quick_reply(run, app, prompt, "10", chat=999) == []
+    assert len(quick_callback(run, app, "quick:income", chat=999)) == 1
+    assert "unavailable" in quick_callback(run, app, "quick:income:999999")[0]["text"]
+    [_, source_menu] = quick_callback(run, app, "quick:transfer")
+    bbva = next(b for row in source_menu["reply_markup"]["inline_keyboard"] for b in row if b["text"] == "BBVA")
+    [_, destination_menu] = quick_callback(run, app, bbva["callback_data"])
+    assert all(b["text"] != "BBVA" for row in destination_menu["reply_markup"]["inline_keyboard"] for b in row)
+    run(repo.db.run("DELETE FROM accounts WHERE name = ?", ("Edenred",)))
+    assert "unavailable" in quick_reply(run, app, prompt, "10")[0]["text"]
+    assert run(repo.db.all("SELECT * FROM account_funds")) == []
+
+
+def test_quick_only_handles_replies_to_bot_prompts(run, app, repo):
+    prompt = quick_select(run, app, "income", "Edenred")
+    update = {"message": {
+        "chat": {"id": CHAT}, "date": int(NOW.timestamp()), "text": "10 lunch #food @bbva",
+        "reply_to_message": {"from": {"is_bot": False}, "text": prompt["text"]},
+    }}
+    run(app.handle("POST", "/telegram", {}, TG, json.dumps(update)))
+    assert run(repo.latest())[0].account == "BBVA"
+    assert run(repo.db.all("SELECT * FROM account_funds")) == []
+
+
 def test_telegram_rejects_bad_secret(run, app):
     result = run(app.handle("POST", "/telegram", {}, {"x-telegram-bot-api-secret-token": "nope"}, tg_message("1 x")))
     assert result.status == 401

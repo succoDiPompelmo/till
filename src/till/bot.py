@@ -30,6 +30,9 @@ Send a PDF statement to import expenses; optionally use an account name as its c
 /accounts [period] — list accounts or report spending by account
 /last [n] — latest expenses with their ids
 
+<b>Shortcuts</b>
+/quick — guided transfer, income, interest, or expense
+
 <b>Fix things</b>
 /undo — delete the last logged expense
 /del &lt;id&gt; — delete an expense
@@ -49,6 +52,7 @@ Call = dict[str, Any]  # {"method": "...", **params}
 _AMOUNT_TOKEN = re.compile(r"^[-+]?[^\d\s]{0,3}\d[\d.,']*[^\d\s]{0,3}$")
 _CATEGORY_RE = re.compile(r"^[\w-]{1,32}$")
 _ACCOUNT_RE = re.compile(r"^@([\w-]{1,32})$")
+_QUICK_PROMPT_RE = re.compile(r"^Till shortcut: (income|interest|expense|transfer):(\d+)(?::(\d+))?$")
 
 
 @dataclass
@@ -183,6 +187,11 @@ class Bot:
             return []
         if text.startswith("/"):
             return await self._handle_command(chat_id, text)
+        reply = message.get("reply_to_message") or {}
+        if reply.get("from", {}).get("is_bot") and (prompt := reply.get("text", "").splitlines()):
+            match = _QUICK_PROMPT_RE.fullmatch(prompt[-1])
+            if match:
+                return await self._quick_reply(chat_id, text, match, message)
         parsed = parse_expense_text(text, self.config.default_currency)
         if parsed is None:
             return [_message(chat_id, "🤔 I couldn't find an amount. Try <code>12.50 lunch #food</code> or /help.")]
@@ -212,6 +221,13 @@ class Bot:
         command = command.split("@", 1)[0].lower()
         if command in ("/start", "/help"):
             return [_message(chat_id, HELP)]
+        if command == "/quick":
+            return [_message(chat_id, "What would you like to record?", reply_markup={"inline_keyboard": [
+                [{"text": "Transfer", "callback_data": "quick:transfer"},
+                 {"text": "Income / top-up", "callback_data": "quick:income"}],
+                [{"text": "Investment interest", "callback_data": "quick:interest"},
+                 {"text": "Expense", "callback_data": "quick:expense"}],
+            ]})]
         if command in ("/today", "/week", "/month", "/year"):
             period = args[0] if command == "/month" and args else command[1:]
             return [_message(chat_id, await self.summary(period))]
@@ -448,6 +464,9 @@ class Bot:
         if chat_id not in self.config.allowed_chat_ids:
             return [answer]
         data = cb.get("data", "")
+        quick = re.fullmatch(r"quick:(income|interest|expense|transfer)(?::(\d+))?(?::(\d+))?", data)
+        if quick:
+            return await self._quick_callback(chat_id, answer, quick)
         match = re.fullmatch(r"cat:(\d+):([\w-]{1,32})", data)
         account_match = re.fullmatch(r"account:(\d+):(\d+)", data)
         if match:
@@ -480,6 +499,74 @@ class Bot:
                 )
             )
         return calls
+
+    async def _quick_callback(self, chat_id: int, answer: Call, match: re.Match[str]) -> list[Call]:
+        action, first_id, second_id = match.groups()
+        if second_id and (action != "transfer" or not first_id):
+            return [{**answer, "text": "Invalid shortcut."}]
+        first = await self.repo.account_by_id(int(first_id)) if first_id else None
+        second = await self.repo.account_by_id(int(second_id)) if second_id else None
+        if (first_id and first is None) or (second_id and second is None) or (second_id and first_id == second_id):
+            return [{**answer, "text": "That account is unavailable or invalid."}]
+        if not first_id or (action == "transfer" and not second_id):
+            accounts = await self.repo.account_options()
+            options = [(account_id, name) for account_id, name in accounts if str(account_id) != first_id]
+            if not options:
+                return [{**answer, "text": "No suitable accounts. Add one with /addaccount."}]
+            buttons = [
+                {"text": name, "callback_data": f"quick:{action}:{first_id + ':' if first_id else ''}{account_id}"}
+                for account_id, name in options
+            ]
+            label = "Choose the destination account:" if first_id else (
+                "Choose the source account:" if action == "transfer" else "Choose an account:"
+            )
+            return [answer, _message(chat_id, label, reply_markup={
+                "inline_keyboard": [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+            })]
+        assert first is not None
+        marker = f"Till shortcut: {action}:{first_id}" + (f":{second_id}" if second_id else "")
+        if action == "transfer":
+            assert second is not None
+            title = f"Transfer from <b>{html.escape(first)}</b> to <b>{html.escape(second)}</b>."
+            instruction = "Reply with amount and optional currency, e.g. <code>100 EUR</code>."
+        elif action == "expense":
+            title = f"Expense from <b>{html.escape(first)}</b>."
+            instruction = "Reply with amount, description and optional category, e.g. <code>12.50 lunch #food</code>."
+        else:
+            title = f"{'Investment interest' if action == 'interest' else 'Income / top-up'} to <b>{html.escape(first)}</b>."
+            instruction = "Reply with amount, optional currency and note, e.g. <code>100 EUR salary</code>."
+        return [answer, _message(chat_id, f"{title}\n{instruction}\n{marker}",
+                                 reply_markup={"force_reply": True, "input_field_placeholder": "Reply here"})]
+
+    async def _quick_reply(
+        self, chat_id: int, text: str, match: re.Match[str], message: dict[str, Any]
+    ) -> list[Call]:
+        action, first_id, second_id = match.groups()
+        if (action == "transfer") != (second_id is not None):
+            return [_message(chat_id, "Invalid shortcut. Start again with /quick.")]
+        first = await self.repo.account_by_id(int(first_id))
+        second = await self.repo.account_by_id(int(second_id)) if second_id else None
+        if first is None or (second_id and (second is None or second_id == first_id)):
+            return [_message(chat_id, "That account is unavailable or invalid. Start again with /quick.")]
+        if action == "expense":
+            parsed = parse_expense_text(text, self.config.default_currency)
+            if parsed is None or parsed.account:
+                return [_message(chat_id, "Reply to the shortcut prompt with an amount and description, e.g. <code>12.50 lunch #food</code>.")]
+            spent = datetime.fromtimestamp(message["date"], UTC) if "date" in message else self.now
+            expense = await self.repo.add_expense(
+                amount_cents=parsed.amount_cents, currency=parsed.currency,
+                description=parsed.description, category=parsed.category, account=first,
+                spent_at=to_db(spent), source="telegram",
+            )
+            return await expense_logged_calls(expense, chat_id, self.repo, self.zone)
+        if action == "transfer":
+            assert second is not None
+            command = f"/transfer {shlex.quote(first)} {shlex.quote(second)} {text}"
+        else:
+            command = f"/income {shlex.quote(first)} {text}"
+            if action == "interest":
+                command += " Interest"
+        return await self._handle_command(chat_id, command)
 
     async def summary(self, period: str) -> str:
         try:
