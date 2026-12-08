@@ -257,6 +257,67 @@ def test_local_server_csv_and_origin():
         server.server_close()
 
 
+@pytest.mark.parametrize("use_environment", [True, False])
+def test_admin_startup_credentials(monkeypatch, use_environment):
+    spec = importlib.util.spec_from_file_location("admin_server", Path(__file__).parent.parent / "scripts" / "admin_server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    account_id = "a" * 32
+    database_id = "12345678-1234-1234-1234-123456789abc"
+    captured = {}
+    for name in ("ADMIN_CLOUDFLARE_ACCOUNT_ID", "ADMIN_D1_DATABASE_ID", "ADMIN_CLOUDFLARE_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    if use_environment:
+        monkeypatch.setenv("ADMIN_CLOUDFLARE_ACCOUNT_ID", account_id)
+        monkeypatch.setenv("ADMIN_D1_DATABASE_ID", database_id)
+        monkeypatch.setenv("ADMIN_CLOUDFLARE_API_TOKEN", "environment-token")
+        monkeypatch.setattr(module.getpass, "getpass", lambda prompt: pytest.fail("Unexpected token prompt"))
+        monkeypatch.setattr("sys.argv", ["admin_server.py"])
+    else:
+        monkeypatch.setenv("ADMIN_CLOUDFLARE_ACCOUNT_ID", "overridden")
+        monkeypatch.setenv("ADMIN_D1_DATABASE_ID", "overridden")
+        monkeypatch.setattr(module.getpass, "getpass", lambda prompt: "prompt-token")
+        monkeypatch.setattr("sys.argv", ["admin_server.py", account_id, database_id])
+
+    def database(account, database, token):
+        captured.update(account=account, database=database, token=token)
+        return D1ApiDatabase(account, database, token)
+
+    class Server:
+        server_port = 8765
+
+        def __init__(self, address, handler):
+            pass
+
+        def serve_forever(self):
+            pass
+
+        def server_close(self):
+            pass
+
+    monkeypatch.setattr(module, "D1ApiDatabase", database)
+    monkeypatch.setattr(module, "ThreadingHTTPServer", Server)
+    module.main()
+    assert captured == {
+        "account": account_id, "database": database_id,
+        "token": "environment-token" if use_environment else "prompt-token",
+    }
+
+
+def test_admin_startup_requires_ids_before_prompt(monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("admin_server", Path(__file__).parent.parent / "scripts" / "admin_server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.delenv("ADMIN_CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("ADMIN_D1_DATABASE_ID", raising=False)
+    monkeypatch.setattr("sys.argv", ["admin_server.py"])
+    monkeypatch.setattr(module.getpass, "getpass", lambda prompt: pytest.fail("Unexpected token prompt"))
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 2
+    assert "Provide account and database IDs" in capsys.readouterr().err
+
+
 def test_admin_server_uses_d1_rest_for_all_operations(monkeypatch):
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row

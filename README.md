@@ -82,13 +82,15 @@ npx wrangler d1 migrations apply till --remote
 
 For databases created before the source check was removed from the initial schema, reapplying migrations will not update the existing table. They require a separate migration or a database reset.
 
-Create a [Cloudflare API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) with D1 read and write permissions scoped to the appropriate account, using the narrowest available resource scope. Find the account ID in the Cloudflare dashboard and the D1 database ID in the D1 dashboard or `wrangler.jsonc`. Start the server:
+Create a [Cloudflare API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) with D1 read and write permissions scoped to the appropriate account, using the narrowest available resource scope. Find the account ID in the Cloudflare dashboard and the D1 database ID in the D1 dashboard or `wrangler.jsonc`. Add `ADMIN_CLOUDFLARE_ACCOUNT_ID`, `ADMIN_D1_DATABASE_ID`, and `ADMIN_CLOUDFLARE_API_TOKEN` to `.dev.vars` (see `.dev.vars.example`), then start the server:
 
 ```powershell
-uv run python scripts/admin_server.py <account-id> <database-id>
+uv run --env-file .dev.vars python scripts/admin_server.py
 ```
 
-Enter the Cloudflare API token at the prompt, then open the printed `http://127.0.0.1:8765` address. Stop the server with Ctrl+C. The token stays in server memory and is not sent to the browser. The server listens only on loopback; anyone with access to your computer while it is running may be able to use it. The Cloudflare token grants direct database access and can be more powerful than an application token: keep it private and revoke it if compromised.
+Alternatively, run `uv run python scripts/admin_server.py <account-id> <database-id>` and enter the token at the prompt. Explicit IDs override environment values; the prompt is used when `ADMIN_CLOUDFLARE_API_TOKEN` is unset. Existing environment variables take precedence over values loaded by `uv` from the file.
+
+Open the printed `http://127.0.0.1:8765` address. Stop the server with Ctrl+C. The token is not sent to the browser. `.dev.vars` is plaintext and Wrangler also exposes its entries as bindings to the local Worker; keep it private and do not use untrusted Worker code. The server listens only on loopback; anyone with access to your computer while it is running may be able to use it. The Cloudflare token grants direct database access and can be more powerful than an application token: keep it private and revoke it if compromised.
 
 The local timezone defaults to `Europe/Rome`. If your deployed Worker uses a different `TIMEZONE`, pass `--timezone <IANA-timezone>` so dates match. The admin panel accepts and displays EUR only; non-EUR records created elsewhere are excluded with a warning and are not converted or modified. Telegram and other interfaces retain their existing currency support. Direct API operations still count toward [D1's free limits](https://developers.cloudflare.com/d1/platform/pricing/) and Cloudflare API limits.
 

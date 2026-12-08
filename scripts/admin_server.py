@@ -6,6 +6,7 @@ import csv
 import getpass
 import io
 import json
+import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -120,19 +121,26 @@ def make_handler(app):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("account_id", help="Cloudflare account ID")
-    parser.add_argument("database_id", help="D1 database ID (UUID)")
+    parser.add_argument("account_id", nargs="?", default=os.environ.get("ADMIN_CLOUDFLARE_ACCOUNT_ID"),
+                        help="Cloudflare account ID (or ADMIN_CLOUDFLARE_ACCOUNT_ID)")
+    parser.add_argument("database_id", nargs="?", default=os.environ.get("ADMIN_D1_DATABASE_ID"),
+                        help="D1 database ID (UUID; or ADMIN_D1_DATABASE_ID)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--timezone", default="Europe/Rome", help="Match the deployed Worker's TIMEZONE (default: Europe/Rome)")
     parser.add_argument("--currency", default="EUR", help="Admin currency (EUR only)")
     args = parser.parse_args()
+    if not args.account_id or not args.database_id:
+        parser.error("Provide account and database IDs as arguments or ADMIN_CLOUDFLARE_ACCOUNT_ID and ADMIN_D1_DATABASE_ID")
     try:
         ZoneInfo(args.timezone)
     except (ZoneInfoNotFoundError, ValueError):
         parser.error("Invalid timezone")
     if args.currency.upper() != "EUR":
         parser.error("The admin panel supports EUR only")
-    token = getpass.getpass("Cloudflare API token: ").strip()
+    token = os.environ.get("ADMIN_CLOUDFLARE_API_TOKEN")
+    if token is None:
+        token = getpass.getpass("Cloudflare API token: ")
+    token = token.strip()
     try:
         db = D1ApiDatabase(args.account_id, args.database_id, token)
     except ValueError as exc:
