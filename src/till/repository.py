@@ -43,6 +43,29 @@ class Expense:
 
 _COLUMNS = "id, amount_cents, currency, description, merchant, tags, category, account, card, source, spent_at"
 
+_BALANCE_DELTAS = (
+    "opening AS ("
+    " SELECT account, currency, MIN(created_at) AS opened_at FROM account_funds"
+    " WHERE kind = 'opening' GROUP BY account COLLATE NOCASE, currency"
+    "), deltas AS ("
+    " SELECT f.account, f.currency, f.amount_cents AS change_cents, f.created_at AS happened_at FROM account_funds f"
+    " JOIN opening o ON f.account = o.account COLLATE NOCASE AND f.currency = o.currency"
+    " WHERE f.created_at >= o.opened_at"
+    " UNION ALL"
+    " SELECT e.account, e.currency, -e.amount_cents, e.spent_at FROM expenses e"
+    " JOIN opening o ON e.account = o.account COLLATE NOCASE AND e.currency = o.currency"
+    " WHERE e.spent_at >= o.opened_at"
+    " UNION ALL"
+    " SELECT t.from_account, t.currency, -t.amount_cents, t.transferred_at FROM transfers t"
+    " JOIN opening o ON t.from_account = o.account COLLATE NOCASE AND t.currency = o.currency"
+    " WHERE t.transferred_at >= o.opened_at"
+    " UNION ALL"
+    " SELECT t.to_account, t.currency, t.amount_cents, t.transferred_at FROM transfers t"
+    " JOIN opening o ON t.to_account = o.account COLLATE NOCASE AND t.currency = o.currency"
+    " WHERE t.transferred_at >= o.opened_at"
+    ")"
+)
+
 
 def normalize_tags(value: Any) -> list[str]:
     if not isinstance(value, list):
@@ -87,7 +110,7 @@ class Repository:
     async def admin_update(self, expense_id: int, item: dict[str, Any]) -> Expense | None:
         rows = await self.db.all(
             "UPDATE expenses SET amount_cents = ?, currency = ?, description = ?, merchant = ?, tags = ?,"
-            " category = ?, account = ?, card = ?, spent_at = ? WHERE id = ?"
+            " category = ?, account = ?, card = ?, spent_at = ? WHERE id = ? AND currency = 'EUR'"
             f" RETURNING {_COLUMNS}",
             (item["amount_cents"], item["currency"], item["description"], item["merchant"],
              json.dumps(item["tags"]), item["category"], item["account"], item["card"], item["spent_at"], expense_id),
@@ -96,11 +119,44 @@ class Repository:
 
     async def admin_list(self, start: str, end: str, offset: int) -> list[Expense]:
         rows = await self.db.all(
-            f"SELECT {_COLUMNS} FROM expenses WHERE spent_at >= ? AND spent_at < ?"
+            f"SELECT {_COLUMNS} FROM expenses WHERE currency = 'EUR' AND spent_at >= ? AND spent_at < ?"
             " ORDER BY spent_at DESC, id DESC LIMIT 101 OFFSET ?",
             (start, end, offset),
         )
         return [Expense.from_row(row) for row in rows]
+
+    async def admin_analysis(self, start: str, end: str, month_bounds: list[tuple[str, str]]) -> dict:
+        dimensions = {
+            "category": "COALESCE(NULLIF(TRIM(category), ''), 'uncategorized')",
+            "merchant": "COALESCE(NULLIF(TRIM(merchant), ''), '(No merchant)')",
+            "account": "COALESCE(NULLIF(TRIM(account), ''), '(Unassigned)')",
+        }
+        parts = [
+            f"SELECT '{name}' AS dimension, {column} AS label, currency,"
+            " SUM(amount_cents) AS amount_cents, COUNT(*) AS count"
+            " FROM expenses WHERE currency = 'EUR' AND spent_at >= ? AND spent_at < ?"
+            f" GROUP BY {column}, currency"
+            for name, column in dimensions.items()
+        ]
+        breakdowns = await self.db.all(" UNION ALL ".join(parts), (start, end) * len(parts))
+        cases = " ".join(f"WHEN spent_at >= ? AND spent_at < ? THEN '{month:02d}'"
+                         for month in range(1, 13))
+        params = tuple(bound for pair in month_bounds for bound in pair)
+        trends = await self.db.all(
+            f"SELECT CASE {cases} END AS month, currency, SUM(amount_cents) AS amount_cents, COUNT(*) AS count"
+            " FROM expenses WHERE currency = 'EUR' AND spent_at >= ? AND spent_at < ?"
+            " GROUP BY month, currency ORDER BY month, currency",
+            params + (month_bounds[0][0], month_bounds[-1][1]),
+        )
+        return {"breakdowns": breakdowns, "trends": trends}
+
+    async def has_non_eur(self) -> bool:
+        rows = await self.db.all(
+            "SELECT EXISTS(SELECT 1 FROM expenses WHERE currency <> 'EUR'"
+            " UNION ALL SELECT 1 FROM account_funds WHERE currency <> 'EUR'"
+            " UNION ALL SELECT 1 FROM transfers WHERE currency <> 'EUR') AS present"
+        )
+        return bool(rows[0]["present"])
 
     async def import_pdf(self, items: list[dict[str, Any]]) -> list[Expense]:
         for item in items:
@@ -288,28 +344,41 @@ class Repository:
 
     async def balances(self, default_currency: str) -> list[dict[str, Any]]:
         return await self.db.all(
-            "WITH opening AS ("
-            " SELECT account, currency, MIN(created_at) AS opened_at FROM account_funds"
-            " WHERE kind = 'opening' GROUP BY account COLLATE NOCASE, currency"
-            "), deltas AS ("
-            " SELECT f.account, f.currency, f.amount_cents AS change_cents FROM account_funds f"
-            " JOIN opening o ON f.account = o.account COLLATE NOCASE AND f.currency = o.currency"
-            " WHERE f.created_at >= o.opened_at"
-            " UNION ALL"
-            " SELECT e.account, e.currency, -e.amount_cents FROM expenses e"
-            " JOIN opening o ON e.account = o.account COLLATE NOCASE AND e.currency = o.currency"
-            " WHERE e.spent_at >= o.opened_at"
-            " UNION ALL"
-            " SELECT t.from_account, t.currency, -t.amount_cents FROM transfers t"
-            " JOIN opening o ON t.from_account = o.account COLLATE NOCASE AND t.currency = o.currency"
-            " WHERE t.transferred_at >= o.opened_at"
-            " UNION ALL"
-            " SELECT t.to_account, t.currency, t.amount_cents FROM transfers t"
-            " JOIN opening o ON t.to_account = o.account COLLATE NOCASE AND t.currency = o.currency"
-            " WHERE t.transferred_at >= o.opened_at"
-            ") SELECT account, currency, SUM(change_cents) AS balance_cents FROM deltas"
+            f"WITH {_BALANCE_DELTAS}"
+            " SELECT account, currency, SUM(change_cents) AS balance_cents FROM deltas"
             " GROUP BY account COLLATE NOCASE, currency ORDER BY account COLLATE NOCASE, currency"
         )
+
+    async def monthly_balances(self, ends: list[str]) -> list[dict[str, Any]]:
+        months = ", ".join("(?, ?)" for _ in ends)
+        params = tuple(item for month, end in enumerate(ends, 1) for item in (month, end))
+        return await self.db.all(
+            f"WITH {_BALANCE_DELTAS}, months(month, end_at) AS (VALUES {months})"
+            " SELECT months.month, d.account, d.currency, SUM(d.change_cents) AS balance_cents"
+            " FROM months JOIN deltas d ON d.happened_at < months.end_at AND d.currency = 'EUR'"
+            " GROUP BY months.month, d.account COLLATE NOCASE, d.currency"
+            " ORDER BY months.month, d.account COLLATE NOCASE, d.currency",
+            params,
+        )
+
+    async def balance_events(self, start: str, end: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        openings = await self.db.all(
+            f"WITH {_BALANCE_DELTAS}"
+            " SELECT o.account, o.currency, o.opened_at, COALESCE(SUM(d.change_cents), 0) AS start_cents"
+            " FROM opening o LEFT JOIN deltas d ON d.account = o.account COLLATE NOCASE"
+            " AND d.currency = o.currency AND d.happened_at < ? WHERE o.currency = 'EUR'"
+            " GROUP BY o.account COLLATE NOCASE, o.currency, o.opened_at",
+            (start,),
+        )
+        changes = await self.db.all(
+            f"WITH {_BALANCE_DELTAS}"
+            " SELECT o.account, o.currency, d.happened_at, SUM(d.change_cents) AS change_cents"
+            " FROM deltas d JOIN opening o ON d.account = o.account COLLATE NOCASE AND d.currency = o.currency"
+            " WHERE o.currency = 'EUR' AND d.happened_at >= ? AND d.happened_at < ?"
+            " GROUP BY o.account COLLATE NOCASE, o.currency, d.happened_at ORDER BY d.happened_at",
+            (start, end),
+        )
+        return openings, changes
 
     async def missing_openings(self, default_currency: str) -> list[dict[str, str]]:
         rows = await self.db.all(

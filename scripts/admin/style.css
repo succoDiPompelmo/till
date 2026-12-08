@@ -2,13 +2,33 @@ body { font: 16px system-ui, sans-serif; background: #f3f5f8; color: #172033; ma
 main { max-width: 1400px; margin: auto; padding: 1.5rem; }
 section { background: white; padding: 1.25rem; margin: 1rem 0; border-radius: .5rem; }
 h1, h2, h3 { margin-top: 0; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem; }
+nav a { color: #174b82; padding: .5rem .75rem; border-radius: .35rem; }
+nav a[aria-current="page"] { color: white; background: #174b82; text-decoration: none; }
 button, input, select { font: inherit; padding: .4rem; margin: .2rem; }
 button { cursor: pointer; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: .35rem; border-bottom: 1px solid #ddd; text-align: left; }
+.history-total { font-weight: bold; }
+#balance-history td { white-space: nowrap; }
+.balance-chart-legend { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; }
+.balance-chart-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+#balance-chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+#balance-chart svg:focus { outline: 2px solid #174b82; }
+#balance-chart-info { min-height: 3rem; padding: .5rem 0; }
+#balance-chart-accounts { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 td input { width: 9rem; }
 .fields { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
 .fields label { display: flex; flex-direction: column; }
+.analysis-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); gap: 1.5rem; }
+.chart-row { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(8rem, 2fr) auto; gap: .5rem; align-items: center; margin: .3rem 0; }
+.chart-row span:first-child { overflow-wrap: anywhere; }
+.chart-row svg { width: 100%; height: 1rem; }
+.chart-amount { font-variant-numeric: tabular-nums; }
+.chart-axis { stroke: #657185; stroke-width: 1; }
+.chart-positive { fill: #3279b7; }
+.chart-negative { fill: #b55454; }
 #message:not(:empty) { padding: .75rem; background: #fff3cd; white-space: pre-wrap; }
+#currency-warning:not([hidden]) { padding: .75rem; background: #fff3cd; margin-top: .5rem; }
 button:disabled { cursor: not-allowed; }

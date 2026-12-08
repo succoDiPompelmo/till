@@ -40,7 +40,7 @@ Send a PDF statement to import expenses; optionally use an account name as its c
 /openingbalance "&lt;account&gt;" &lt;amount&gt; [currency] — set its starting balance once
 /income "&lt;account&gt;" &lt;amount&gt; [currency] [note] — record money in
 /transfer "&lt;from&gt;" "&lt;to&gt;" &lt;amount&gt; [currency] — move money, not an expense
-/balance — current balance of each account
+/balance — current account balances and totals by currency
 /transfers [n] — recent transfers
 /categories — categories in use"""
 
@@ -406,11 +406,19 @@ class Bot:
         if command == "/balance":
             rows = await self.repo.balances(self.config.default_currency)
             lines = ["<b>Account balances</b>"]
+            totals = {}
             for row in rows:
                 lines.append(
                     f"{html.escape(row['account'])}: "
                     f"{format_money(row['balance_cents'], row['currency'])}"
                 )
+                totals[row["currency"]] = totals.get(row["currency"], 0) + row["balance_cents"]
+            if totals:
+                lines.append("\n<b>Overall balance (known openings)</b>")
+                for currency, cents in sorted(totals.items()):
+                    lines.append(format_money(cents, currency))
+            else:
+                lines.append("\nNo balances with an opening balance set.")
             missing = await self.repo.missing_openings(self.config.default_currency)
             if missing:
                 lines.append(

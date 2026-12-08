@@ -24,12 +24,90 @@ def call(run, app, method, path="/api/admin/expenses", body=None, query=None):
 def test_worker_does_not_expose_admin_routes(run, app):
     result = run(app.handle("GET", "/api/admin/expenses", {}, {}, ""))
     assert result.status == 404
+    result = run(app.handle("GET", "/api/admin/balances", {}, {}, ""))
+    assert result.status == 404
+    result = run(app.handle("GET", "/api/admin/balance-history", {}, {}, ""))
+    assert result.status == 404
+
+
+def test_admin_balances_include_totals_and_missing_openings(run, admin, repo):
+    run(repo.set_opening_balance("BBVA", 10000, "EUR", "2026-10-01 00:00:00"))
+    run(repo.set_opening_balance("BBVA", 2500, "USD", "2026-10-01 00:00:00"))
+    run(repo.add_account("Cash"))
+    run(repo.set_opening_balance("Cash", -500, "EUR", "2026-10-01 00:00:00"))
+    run(repo.add_expense(amount_cents=-200, currency="EUR", spent_at="2026-10-02 00:00:00",
+                         source="telegram", account="BBVA"))
+    result = call(run, admin, "GET", "/api/admin/balances")
+    assert result.status == 200
+    assert result.body["totals"] == {"EUR": 9700}
+    assert result.body["non_eur_excluded"] is True
+    assert {(row["account"], row["currency"], row["balance_cents"]) for row in result.body["balances"]} == {
+        ("BBVA", "EUR", 10200), ("Cash", "EUR", -500),
+    }
+    assert any(row["account"] == "Prima Welfare" and row["currency"] == "EUR"
+               for row in result.body["missing_openings"])
+
+def test_monthly_balances_use_local_month_ends_and_openings(run, admin, repo):
+    run(repo.add_account("Cash"))
+    run(repo.set_opening_balance("BBVA", 100000, "EUR", "2025-12-01 00:00:00"))
+    run(repo.set_opening_balance("Cash", 20000, "EUR", "2026-02-01 00:00:00"))
+    run(repo.set_opening_balance("BBVA", 5000, "USD", "2026-03-01 00:00:00"))
+    for cents, date, account in [
+        (9999, "2025-11-30 12:00:00", "BBVA"),
+        (10000, "2026-01-31 22:59:59", "BBVA"),
+        (500, "2026-01-31 23:00:00", "BBVA"),
+        (-1000, "2026-03-15 12:00:00", "Cash"),
+    ]:
+        run(repo.add_expense(amount_cents=cents, currency="EUR", spent_at=date, source="telegram", account=account))
+    run(repo.add_income("BBVA", 4000, "EUR", "2026-02-10 12:00:00"))
+    run(repo.add_transfer("BBVA", "Cash", 3000, "EUR", "2026-02-15 12:00:00"))
+    result = call(run, admin, "GET", "/api/admin/balance-history", query={"year": "2026"})
+    assert result.status == 200
+    history = {(row["month"], row["account"], row["currency"]): row["balance_cents"]
+               for row in result.body["history"]}
+    assert history[1, "BBVA", "EUR"] == 90000
+    assert (1, "Cash", "EUR") not in history
+    assert (2, "BBVA", "USD") not in history
+    assert history[2, "BBVA", "EUR"] == 90500
+    assert history[2, "Cash", "EUR"] == 23000
+    assert history[3, "Cash", "EUR"] == 24000
+    assert (3, "BBVA", "USD") not in history
+    series = {(row["account"], row["currency"]): row for row in result.body["series"]}
+    assert series["BBVA", "EUR"]["start_cents"] == 100000
+    assert series["BBVA", "EUR"]["changes"] == {
+        "2026-01-31": -10000, "2026-02-01": -500,
+        "2026-02-10": 4000, "2026-02-15": -3000,
+    }
+    assert series["Cash", "EUR"]["opened_on"] == "2026-02-01"
+    assert series["Cash", "EUR"]["changes"] == {
+        "2026-02-01": 20000, "2026-02-15": 3000, "2026-03-15": 1000,
+    }
+    assert ("BBVA", "USD") not in series
+    assert result.body["non_eur_excluded"] is True
+    assert {row["account"] for row in result.body["missing_openings"]} >= {"Prima Welfare"}
+    for year in ("", "year", "20260", "0000", "9999"):
+        assert call(run, admin, "GET", "/api/admin/balance-history", query={"year": year}).status == 400
+
+
+def test_daily_balance_events_leap_day_dst_and_carry_forward(run, admin, repo):
+    run(repo.set_opening_balance("BBVA", 0, "EUR", "2024-02-28 23:00:00"))
+    run(repo.add_expense(amount_cents=500, currency="EUR", spent_at="2024-02-29 22:59:59",
+                         source="telegram", account="BBVA"))
+    run(repo.add_expense(amount_cents=-200, currency="EUR", spent_at="2024-03-31 22:00:00",
+                         source="telegram", account="BBVA"))
+    result = call(run, admin, "GET", "/api/admin/balance-history", query={"year": "2024"})
+    [series] = result.body["series"]
+    assert series["opened_on"] == "2024-02-29"
+    assert series["changes"] == {"2024-02-29": -500, "2024-04-01": 200}
+    next_year = call(run, admin, "GET", "/api/admin/balance-history", query={"year": "2025"})
+    assert next_year.body["series"][0]["start_cents"] == -300
+    assert next_year.body["series"][0]["changes"] == {}
 
 
 def test_preview_validation_atomic_import_and_update(run, admin, repo):
     app = admin
     rows = [{**ROW, "tags": [" Electricity ", "home", "electricity"]},
-            {"date": "2026-10-16T10:30:00+02:00", "amount": "-2", "currency": "USD"}]
+            {"date": "2026-10-16T10:30:00+02:00", "amount": "-2", "currency": "EUR"}]
     preview = call(run, app, "POST", body={"expenses": rows, "preview": True})
     assert preview.status == 200
     assert preview.body["expenses"][0]["spent_at"] == "2026-10-14 22:00:00"
@@ -52,6 +130,37 @@ def test_preview_validation_atomic_import_and_update(run, admin, repo):
     assert (expense.amount_cents, expense.account, expense.spent_at) == (1500, None, "2026-10-15 10:00:00")
     assert expense.tags == []
     assert call(run, app, "PUT", "/api/admin/expenses/99999", ROW).status == 404
+
+
+def test_admin_rejects_non_eur_and_preserves_external_records(run, admin, repo):
+    for row in [
+        {**ROW, "currency": "USD"}, {**ROW, "amount": "$10"},
+        {**ROW, "amount": "USD 10", "currency": "EUR"},
+        {**ROW, "amount": "EUR 10 USD"},
+    ]:
+        result = call(run, admin, "POST", body={"expenses": [ROW, row]})
+        assert result.status == 400
+        assert "Only EUR" in result.body["rows"][0]["error"]
+    assert run(repo.latest()) == []
+    foreign = run(repo.add_expense(amount_cents=500, currency="USD", spent_at="2026-10-15 12:00:00",
+                                   source="telegram", account="BBVA", category="food"))
+    result = call(run, admin, "GET", query={"period": "2026-10"})
+    assert result.body["expenses"] == [] and result.body["non_eur_excluded"] is True
+    result = call(run, admin, "PUT", f"/api/admin/expenses/{foreign.id}", ROW)
+    assert result.status == 400 and "Only EUR" in result.body["error"]
+    assert run(repo.get(foreign.id)).currency == "USD"
+
+
+@pytest.mark.parametrize("kind", ["expense", "fund", "transfer"])
+def test_non_eur_warning_detects_all_record_types(run, admin, repo, kind):
+    assert not call(run, admin, "GET", "/api/admin/accounts").body["non_eur_excluded"]
+    if kind == "expense":
+        run(repo.add_expense(amount_cents=100, currency="USD", spent_at="2026-01-01 00:00:00", source="telegram"))
+    elif kind == "fund":
+        run(repo.set_opening_balance("BBVA", 100, "USD", "2026-01-01 00:00:00"))
+    else:
+        run(repo.add_transfer("BBVA", "Revolut", 100, "USD", "2026-01-01 00:00:00"))
+    assert call(run, admin, "GET", "/api/admin/accounts").body["non_eur_excluded"]
 
 
 def test_invalid_rows_and_period(run, admin, repo):
@@ -82,6 +191,31 @@ def test_admin_pagination(run, admin):
     assert len(first.body["expenses"]) == 100 and first.body["has_more"]
     assert len(second.body["expenses"]) == 1 and not second.body["has_more"]
     assert first.body["expenses"][-1]["id"] != second.body["expenses"][0]["id"]
+
+def test_analysis_covers_all_expenses_refunds_and_local_months(run, admin, repo):
+    rows = [
+        {**ROW, "date": "2026-10-01", "amount": "10", "merchant": "Shop", "category": "food"},
+        {**ROW, "date": "2026-10-31T23:30", "amount": "-2", "merchant": "Shop", "category": "food"},
+        {**ROW, "date": "2026-09-30T23:30", "amount": "5"},
+    ]
+    assert call(run, admin, "POST", body={"expenses": rows + [rows[0]] * 100}).status == 201
+    run(repo.add_expense(amount_cents=300, currency="USD", spent_at="2026-11-01 12:00:00",
+                         source="telegram", category="food"))
+    result = call(run, admin, "GET", "/api/admin/analysis", query={"period": "2026-10"})
+    assert result.status == 200
+    groups = {(r["dimension"], r["label"], r["currency"]): (r["amount_cents"], r["count"])
+              for r in result.body["breakdowns"]}
+    assert groups[("category", "food", "EUR")] == (100800, 102)
+    assert groups[("merchant", "Shop", "EUR")] == (100800, 102)
+    assert groups[("account", "BBVA", "EUR")] == (100800, 102)
+    trend = {(r["month"], r["currency"]): (r["amount_cents"], r["count"])
+             for r in result.body["trends"]}
+    assert trend == {("09", "EUR"): (500, 1), ("10", "EUR"): (100800, 102)}
+    assert result.body["non_eur_excluded"] is True
+    empty = call(run, admin, "GET", "/api/admin/analysis", query={"period": "2025-01"})
+    assert empty.body == {"breakdowns": [], "trends": [], "non_eur_excluded": True}
+    for period in ("month", "2026-13", "9999-12"):
+        assert call(run, admin, "GET", "/api/admin/analysis", query={"period": period}).status == 400
 
 
 def test_fresh_migrations_accept_new_expense_sources():
@@ -161,13 +295,20 @@ def test_admin_server_uses_d1_rest_for_all_operations(monkeypatch):
         host = f"127.0.0.1:{server.server_port}"
         client = http.client.HTTPConnection("127.0.0.1", server.server_port)
         headers = {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"}
+        for path in ("/", "/analysis", "/expenses"):
+            client.request("GET", path, headers={"Host": host})
+            response = client.getresponse()
+            assert response.status == 200 and b"Till admin" in response.read()
         client.request("GET", "/api/admin/accounts", headers={"Host": host})
         response = client.getresponse()
         assert response.status == 200 and "BBVA" in json.loads(response.read())["accounts"]
+        client.request("GET", "/api/admin/balances", headers={"Host": host})
+        response = client.getresponse()
+        assert response.status == 200 and json.loads(response.read())["totals"] == {}
         client.request("POST", "/api/admin/expenses", json.dumps({"expenses": [ROW] * 500, "preview": True}), headers)
         response = client.getresponse()
         assert response.status == 200 and len(json.loads(response.read())["expenses"]) == 500
-        assert len(requests) == 2  # one accounts query, regardless of batch size
+        assert len(requests) == 6  # warning checks plus accounts, balances, and one query for the preview
         client.request("POST", "/api/admin/expenses", json.dumps({"expenses": [ROW]}), headers)
         response = client.getresponse()
         assert response.status == 201
@@ -178,6 +319,12 @@ def test_admin_server_uses_d1_rest_for_all_operations(monkeypatch):
         client.request("GET", "/api/admin/expenses?period=2026-10", headers={"Host": host})
         response = client.getresponse()
         assert response.status == 200 and json.loads(response.read())["expenses"][0]["amount_cents"] == 700
+        client.request("GET", "/api/admin/analysis?period=2026-10", headers={"Host": host})
+        response = client.getresponse()
+        assert response.status == 200 and json.loads(response.read())["trends"][0]["amount_cents"] == 700
+        client.request("GET", "/api/admin/balance-history?year=2026", headers={"Host": host})
+        response = client.getresponse()
+        assert response.status == 200 and json.loads(response.read())["history"] == []
         assert all("api.cloudflare.com" not in request["sql"] for request in requests)
         client.close()
     finally:

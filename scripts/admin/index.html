@@ -5,13 +5,72 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Till admin</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/balance-chart.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
 <main>
   <h1>Till admin</h1>
   <p id="connection">Connecting...</p>
+  <nav aria-label="Admin pages">
+    <a href="/" data-page="/">Overview</a>
+    <a href="/analysis" data-page="/analysis">Analysis</a>
+    <a href="/expenses" data-page="/expenses">Expense management</a>
+  </nav>
   <div id="message" role="status" aria-live="polite"></div>
+  <div id="currency-warning" role="status" hidden>Non-EUR records exist and are excluded from all admin views and totals. No currency conversion is performed.</div>
+  <div id="overview-page">
+  <section>
+    <h2>Account balances</h2>
+    <p>EUR totals include only accounts with an opening balance. Non-EUR records are excluded, not converted.</p>
+    <button id="refresh-balances">Refresh balances</button>
+    <h3>Overall balance</h3>
+    <p id="balance-totals">Loading balances...</p>
+    <div class="scroll"><table><thead><tr><th>Account</th><th>Currency</th><th>Balance</th></tr></thead><tbody id="balance-results"></tbody></table></div>
+    <p id="balance-missing"></p>
+  </section>
+  <section>
+    <h2>Monthly closing balances</h2>
+    <p>Balances use recorded transactions through the end of each month in the configured timezone, including future-dated entries. Before an opening balance, the balance is unknown (—). Totals marked * exclude unknown balances; currencies are not converted.</p>
+    <label>Year <input id="balance-year" type="number" min="1" max="9998" step="1"></label>
+    <button id="load-history">Show year</button>
+    <p id="history-status" role="status"></p>
+    <div id="balance-chart-panel" hidden>
+      <h3>Daily balance trend</h3>
+      <p>Hover over the chart or focus it and use the arrow keys to inspect a day. Lines show closing balances in the configured timezone; future days include only recorded transactions.</p>
+      <fieldset><legend>Accounts to include</legend><div id="balance-chart-accounts"></div></fieldset>
+      <label><input id="balance-chart-show-total" type="checkbox" checked> Show total</label>
+      <p id="balance-chart-total-note">Dashed total segments are partial because one or more selected accounts have no known balance yet.</p>
+      <div id="balance-chart-legend" class="balance-chart-legend"></div>
+      <div id="balance-chart"></div>
+      <div id="balance-chart-info" aria-live="polite"></div>
+    </div>
+    <div class="scroll"><table><thead><tr><th>Account</th><th>Currency</th><th>Jan</th><th>Feb</th><th>Mar</th><th>Apr</th><th>May</th><th>Jun</th><th>Jul</th><th>Aug</th><th>Sep</th><th>Oct</th><th>Nov</th><th>Dec</th></tr></thead><tbody id="balance-history"></tbody></table></div>
+  </section>
+  </div>
+  <div id="analysis-page" hidden>
+  <section>
+    <h2>Expense analysis</h2>
+    <p>EUR net spending includes refunds; transfers, income and non-EUR records are excluded.</p>
+    <label>Month <input id="analysis-period" type="month"></label>
+    <button id="analyze">Analyze</button>
+    <div id="analysis" hidden>
+      <h3 id="analysis-title"></h3>
+      <p id="analysis-total"></p>
+      <div class="analysis-grid">
+        <div><h3>Category spending</h3><div id="category-chart"></div></div>
+        <div><h3>Monthly spending trend</h3><div id="trend-chart"></div></div>
+      </div>
+      <div class="analysis-grid">
+        <div><h3>By category</h3><div class="scroll"><table><thead><tr><th>Category</th><th>Currency</th><th>Net spending</th><th>Entries</th></tr></thead><tbody id="analysis-category"></tbody></table></div></div>
+        <div><h3>By merchant</h3><div class="scroll"><table><thead><tr><th>Merchant</th><th>Currency</th><th>Net spending</th><th>Entries</th></tr></thead><tbody id="analysis-merchant"></tbody></table></div></div>
+        <div><h3>By account</h3><div class="scroll"><table><thead><tr><th>Account</th><th>Currency</th><th>Net spending</th><th>Entries</th></tr></thead><tbody id="analysis-account"></tbody></table></div></div>
+        <div><h3 id="trend-title"></h3><div class="scroll"><table><thead><tr><th>Month</th><th>Currency</th><th>Net spending</th><th>Entries</th></tr></thead><tbody id="analysis-trend"></tbody></table></div></div>
+      </div>
+    </div>
+  </section>
+  </div>
+  <div id="expenses-page" hidden>
   <section>
     <h2>Find and edit expenses</h2>
     <label>Period <input id="period" type="month"></label>
@@ -29,7 +88,7 @@
   </section>
   <section>
     <h2>Add multiple expenses</h2>
-    <p>Amounts are spending: positive for expenses, negative for refunds. Dates must be ISO 8601. Enter multiple tags separated by commas. Blank currency uses the configured default; blank account is unassigned.</p>
+    <p>Amounts must be EUR: positive for expenses, negative for refunds. Dates must be ISO 8601. Enter multiple tags separated by commas. A blank account is unassigned.</p>
     <div class="scroll"><table><thead><tr id="batch-head"></tr></thead><tbody id="batch"></tbody></table></div>
     <button id="add-row">Add row</button>
     <button id="review">Validate and review</button>
@@ -42,7 +101,7 @@
   </section>
   <section>
     <h2>Load CSV into the batch</h2>
-    <p>CSV needs a header row and at most 500 data rows. Tags can be entered as comma-separated values. Mapping replaces the current batch.</p>
+    <p>CSV needs a header row and at most 500 data rows. Map any currency column so non-EUR rows can be rejected. Tags can be entered as comma-separated values. Mapping replaces the current batch.</p>
     <label>CSV file <input id="file" type="file" accept=".csv,text/csv"></label>
     <label>Delimiter <select id="delimiter"><option value=",">Comma</option><option value=";">Semicolon</option><option value="&#9;">Tab</option><option value="|">Pipe</option></select></label>
     <label>Date format <select id="date-format"><option value="iso">ISO 8601</option><option value="dmy">DD/MM/YYYY</option><option value="mdy">MM/DD/YYYY</option></select></label>
@@ -54,6 +113,7 @@
       <button id="map-csv">Load mapped rows</button>
     </div>
   </section>
+  </div>
   <datalist id="accounts"></datalist>
 </main>
 </body>

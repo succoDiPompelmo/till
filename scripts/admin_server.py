@@ -47,12 +47,16 @@ def make_handler(app):
                 return self.respond(403, {"error": "Invalid host"})
             path = urlsplit(self.path).path
             assets = {"/": ("index.html", "text/html; charset=utf-8"),
+                      "/analysis": ("index.html", "text/html; charset=utf-8"),
+                      "/expenses": ("index.html", "text/html; charset=utf-8"),
+                      "/balance-chart.js": ("balance-chart.js", "text/javascript; charset=utf-8"),
                       "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                       "/style.css": ("style.css", "text/css; charset=utf-8")}
             if path in assets and not urlsplit(self.path).query:
                 name, kind = assets[path]
                 return self.respond(200, (ASSETS / name).read_bytes(), kind)
-            if path in ("/api/admin/accounts", "/api/admin/expenses"):
+            if path in ("/api/admin/accounts", "/api/admin/balances", "/api/admin/balance-history",
+                        "/api/admin/expenses", "/api/admin/analysis"):
                 return self.admin("GET", "")
             self.respond(404, {"error": "Not found"})
 
@@ -120,14 +124,14 @@ def main():
     parser.add_argument("database_id", help="D1 database ID (UUID)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--timezone", default="Europe/Rome", help="Match the deployed Worker's TIMEZONE (default: Europe/Rome)")
-    parser.add_argument("--currency", default="EUR", help="Match the deployed Worker's DEFAULT_CURRENCY (default: EUR)")
+    parser.add_argument("--currency", default="EUR", help="Admin currency (EUR only)")
     args = parser.parse_args()
     try:
         ZoneInfo(args.timezone)
     except (ZoneInfoNotFoundError, ValueError):
         parser.error("Invalid timezone")
-    if not re.fullmatch(r"[A-Za-z]{3}", args.currency):
-        parser.error("Currency must be a three-letter code")
+    if args.currency.upper() != "EUR":
+        parser.error("The admin panel supports EUR only")
     token = getpass.getpass("Cloudflare API token: ").strip()
     try:
         db = D1ApiDatabase(args.account_id, args.database_id, token)

@@ -246,6 +246,7 @@ def test_transfers_income_opening_balances_and_refunds(run, app, repo):
     balances = send(run, app, "/balance")[0]["text"]
     assert "BBVA: €1,070.00" in balances
     assert "Cash: €25.00" in balances
+    assert "Overall balance (known openings)</b>\n€1,095.00" in balances
     assert "Opening balance not set" in balances
     [cash_transfer] = run(repo.latest_transfers())
     assert (cash_transfer["from_account"], cash_transfer["to_account"], cash_transfer["amount_cents"]) == (
@@ -255,6 +256,14 @@ def test_transfers_income_opening_balances_and_refunds(run, app, repo):
     )
     assert len(run(repo.between("2026-10-17 00:00:00", "2026-10-18 00:00:00"))) == 3
     assert "BBVA → Cash" in send(run, app, "/transfers")[0]["text"]
+
+def test_balance_totals_keep_currencies_separate(run, app, repo):
+    empty = send(run, app, "/balance")[0]["text"]
+    assert "No balances with an opening balance set." in empty
+    run(repo.set_opening_balance("BBVA", -500, "EUR", "2026-10-01 00:00:00"))
+    run(repo.set_opening_balance("BBVA", 2500, "USD", "2026-10-01 00:00:00"))
+    balances = send(run, app, "/balance")[0]["text"]
+    assert "Overall balance (known openings)</b>\n-€5.00\n$25.00" in balances
 
 
 def test_shortcut_validation(run, app):
